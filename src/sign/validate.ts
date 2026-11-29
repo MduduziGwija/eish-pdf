@@ -50,6 +50,20 @@ const text = (s: string | undefined) => (s ? s.replace(/\\([()\\])/g, "$1").trim
 
 const attr = (cert: forge.pki.Certificate["subject"], name: string) => cert.getField(name)?.value as string | undefined;
 
+/**
+ * The signature's DER bytes from the hex in its slot. The slot is padded with zeros afterwards, so the
+ * signature's own length header says where it ends (trimming zeros would cut a signature that ends in 00).
+ */
+export function signatureDer(hex: string): string {
+  const all = forge.util.hexToBytes(hex.length % 2 ? hex + "0" : hex);
+  if (all.length < 2) return all;
+  const first = all.charCodeAt(1);
+  const lengthBytes = first & 0x80 ? first & 0x7f : 0;
+  let length = first & 0x80 ? 0 : first;
+  for (let i = 0; i < lengthBytes; i++) length = length * 256 + (all.charCodeAt(2 + i) || 0);
+  return all.slice(0, 2 + lengthBytes + length);
+}
+
 /** One signature per /ByteRange in the file. */
 export function validateSignatures(bytes: Uint8Array): SignatureReport[] {
   const body = latin1(bytes);
@@ -88,8 +102,7 @@ function check(bytes: Uint8Array, body: string, at: number, [a, b, c, d]: number
   const hex = slot.replace(/[<>\s]/g, "");
   if (!/^[0-9a-fA-F]*$/.test(hex) || hex.length < 20) return { ...base, notes: ["This signature field is empty (nobody has signed it yet)."] };
   try {
-    const trimmed = hex.replace(/(?:00)+$/, "");
-    const der = forge.util.hexToBytes(trimmed.length % 2 ? trimmed + "0" : trimmed);
+    const der = signatureDer(hex);
     const p7 = forge.pkcs7.messageFromAsn1(forge.asn1.fromDer(der, false)) as forge.pkcs7.PkcsSignedData & {
       rawCapture: { authenticatedAttributes?: forge.asn1.Asn1[]; digestAlgorithm: string; signature: string; serial: string };
       certificates: forge.pki.Certificate[];

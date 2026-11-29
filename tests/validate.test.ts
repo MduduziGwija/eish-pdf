@@ -58,3 +58,16 @@ describe("signature validation", () => {
     expect(validateSignatures(makePdf(1))).toEqual([]);
   });
 });
+
+import { signatureDer } from "../src/sign/validate";
+
+describe("signature bytes", () => {
+  it("keeps a signature whose last byte is 00 and drops only the padding", () => {
+    // SEQUENCE { INTEGER 0 } is 30 03 02 01 00: it ends in 00, then the slot is padded with zeros.
+    const der = signatureDer("3003020100" + "0".repeat(40));
+    expect([...der].map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("")).toBe("3003020100");
+    // A long form length (0x81 0x80 = 128 bytes of content).
+    const long = signatureDer("3081" + "80" + "ab".repeat(128) + "0".repeat(30));
+    expect(long.length).toBe(131);
+  });
+});

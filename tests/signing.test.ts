@@ -5,6 +5,7 @@ import path from "node:path";
 import forge from "node-forge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { insertSignature, prepareForSigning, signedBytes, SIGNATURE_BYTES } from "../src/core/signing";
+import { signatureDer } from "../src/sign/validate";
 import { createTestIdentity, loadIdentity, signPrepared, type Identity } from "../src/sign/certificate";
 import { makePdf, pageTexts } from "./fixtures";
 
@@ -67,8 +68,8 @@ describe("signing PDFs", () => {
     const prepared = prepareForSigning(makePdf(1), { name: "Thandi Nkosi", reason: "Approved" });
     const signed = signPrepared(prepared, id);
     const [, l1] = prepared.byteRange;
-    const hex = new TextDecoder().decode(signed.subarray(l1 + 1, l1 + 1 + SIGNATURE_BYTES * 2)).replace(/0+$/, "");
-    const p7 = forge.pkcs7.messageFromAsn1(forge.asn1.fromDer(forge.util.hexToBytes(hex.length % 2 ? hex + "0" : hex))) as forge.pkcs7.PkcsSignedData & { rawCapture: { authenticatedAttributes: forge.asn1.Asn1[] } };
+    const hex = new TextDecoder().decode(signed.subarray(l1 + 1, l1 + 1 + SIGNATURE_BYTES * 2));
+    const p7 = forge.pkcs7.messageFromAsn1(forge.asn1.fromDer(signatureDer(hex))) as forge.pkcs7.PkcsSignedData & { rawCapture: { authenticatedAttributes: forge.asn1.Asn1[] } };
     const digestAttr = p7.rawCapture.authenticatedAttributes.find((a) => forge.asn1.derToOid((a.value as forge.asn1.Asn1[])[0].value as string) === forge.pki.oids.messageDigest)!;
     const digest = ((digestAttr.value as forge.asn1.Asn1[])[1].value as forge.asn1.Asn1[])[0].value as string;
     const md = forge.md.sha256.create();
