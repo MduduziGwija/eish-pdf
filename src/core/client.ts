@@ -1,4 +1,6 @@
 // Promise-based wrapper around the PDF worker.
+import workerUrl from "./worker.ts?worker&url";
+import { diagnoseEngine, reloadOnce } from "./engine-check";
 import type { ImageStore, PageEdit, PageSize, PdfInfo, PdfInput, Rotation } from "./pdf";
 import type { ErrorKind, Request, Response } from "./protocol";
 import type { OcrWord, TextLine } from "./text";
@@ -25,14 +27,52 @@ let ready: Promise<void> | undefined;
 let nextId = 1;
 const pending = new Map<number, Pending>();
 
+/** How long the engine gets to start before we call it stuck (a big download on a slow line is fine). */
+const START_TIMEOUT_MS = 90_000;
+
+const failPending = (error: PdfError) => {
+  for (const p of pending.values()) p.reject(error);
+  pending.clear();
+};
+
 function start(): Promise<void> {
   if (ready) return ready;
-  worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-  ready = new Promise((resolve, reject) => {
-    worker!.onerror = (e) => reject(new PdfError("error", e.message || "The PDF engine failed to load."));
-    worker!.onmessage = (event: MessageEvent<Response | { ready: true }>) => {
+  const attempt = new Promise<void>((resolve, reject) => {
+    let w: Worker;
+    try {
+      w = new Worker(workerUrl, { type: "module" });
+    } catch (err) {
+      void diagnoseEngine(workerUrl, { message: err instanceof Error ? err.message : String(err) }).then((d) => reject(new PdfError("error", d.message)));
+      return;
+    }
+    worker = w;
+    let started = false;
+    const giveUp = async (raw?: { message?: string; filename?: string; lineno?: number }) => {
+      clearTimeout(timer);
+      w.terminate();
+      if (worker === w) worker = undefined;
+      const d = await diagnoseEngine(workerUrl, raw);
+      // An out-of-date page fixes itself with one reload.
+      if (d.stale && reloadOnce()) return;
+      reject(new PdfError("error", d.message));
+    };
+    const timer = setTimeout(() => void giveUp({ message: "it took too long to start" }), START_TIMEOUT_MS);
+    w.onerror = (e) => {
+      e.preventDefault();
+      if (!started) return void giveUp({ message: e.message, filename: e.filename, lineno: e.lineno });
+      // It was working and then died (usually out of memory on a very big file): let the next action start a fresh one.
+      w.terminate();
+      if (worker === w) (worker = undefined), (ready = undefined);
+      failPending(new PdfError("error", "The PDF engine stopped, most likely because the file was too big for this device's memory. Try a smaller file, or refresh the page."));
+    };
+    w.onmessageerror = () => failPending(new PdfError("error", "The PDF engine sent something this browser couldn't read. Try refreshing."));
+    w.onmessage = (event: MessageEvent<Response | { ready: true }>) => {
       const msg = event.data;
-      if ("ready" in msg) return resolve();
+      if ("ready" in msg) {
+        started = true;
+        clearTimeout(timer);
+        return resolve();
+      }
       const p = pending.get(msg.id);
       if (!p) return;
       pending.delete(msg.id);
@@ -40,7 +80,12 @@ function start(): Promise<void> {
       else p.reject(new PdfError(msg.kind, msg.message));
     };
   });
-  return ready;
+  ready = attempt;
+  // A failed start isn't remembered: the next action tries again.
+  attempt.catch(() => {
+    if (ready === attempt) ready = undefined;
+  });
+  return attempt;
 }
 
 async function call<T>(req: DistributiveOmit<Request, "id">): Promise<T> {

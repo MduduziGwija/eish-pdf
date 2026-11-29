@@ -193,4 +193,4 @@ setInterval(() => {
   if (mascot.el.dataset.mood === "idle" && !document.hidden) mascot.say(pick(lines.idle));
 }, 12000);
 
-warmUp().catch(() => mascot.flash("eish", "Eish! The PDF engine didn't load. Try refreshing.", 8000));
+warmUp().catch((err) => mascot.flash("eish", err instanceof Error ? err.message : "Eish! The PDF engine didn't load. Try refreshing.", 12000));

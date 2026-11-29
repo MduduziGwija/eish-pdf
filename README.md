@@ -29,6 +29,10 @@ The home page shows every tool as a tile; tools are grouped in a sidebar. The ma
 
 Made by **Mduduzi Gwija**.
 
+## If it says the PDF engine failed
+
+The engine (MuPDF, as a WebAssembly file) loads when the page opens. If it can't, Eish PDF now says why and tries again on the next action. The usual causes: the page was left open during an update (it reloads itself once), a work network or PC that blocks `.wasm` files (ask IT to allow this site, or try another network), or a browser with WebAssembly switched off (iPhone Lockdown Mode, some enhanced-security modes).
+
 ## Privacy
 
 All processing happens on your device, in a background Web Worker running
