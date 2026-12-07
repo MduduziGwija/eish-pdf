@@ -1,4 +1,7 @@
 import { pdf, PdfError } from "../core/client";
+import type { XPage } from "../core/exactlayout";
+import { parsePageRanges } from "../core/ranges";
+import { LANGUAGES, startOcr, type OcrEngine, type OcrLanguage } from "../ocr/engine";
 import { browserImageToPng, ENGINE_IMAGES } from "../convert/images";
 import { fill, h, icon, replay } from "../ui/dom";
 import { baseName, dropzone, formatSize, plural, readBytes, saveFile, saveZip } from "../ui/files";
@@ -36,6 +39,24 @@ const TARGETS: { id: Target; label: string; hint: string }[] = [
   { id: "html", label: "Web page", hint: ".html" },
 ];
 
+/** Fonts offered for text read from scans (Word uses them by name; they should be on the reader's computer). */
+const SCAN_FONTS = ["Arial", "Calibri", "Century Gothic", "Times New Roman", "Verdana", "Tahoma", "Segoe UI", "Garamond", "Cambria", "Courier New"];
+
+const remembered = (key: string, fallback: string) => {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+const remember = (key: string, value: string) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Private windows can refuse storage: the choice just isn't remembered.
+  }
+};
+
 const BUSY = ["Changing outfits…", "Abracadabra, sho!", "Pantsula moves: shuffling formats…", "Hold my bucket hat…", "Translating to PDF-ish…", "Mfowethu, this one's a big file…"];
 
 const kindOf = (name: string) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] ?? "?").toUpperCase().replace("JPEG", "JPG").replace("MARKDOWN", "MD");
@@ -54,6 +75,18 @@ export function convertTool(): HTMLElement {
   const combine = h("input", { type: "checkbox", checked: true });
   const fitPage = h("select.input.small.select", { "aria-label": "Page size for pictures" }, h("option", { value: "a4" }, "A4 pages"), h("option", { value: "fit" }, "Page fits the picture"));
   const dpi = h("select.input.small.select", { "aria-label": "Picture quality" }, h("option", { value: "96" }, "Screen (96 dpi)"), h("option", { value: "150", selected: true }, "Good (150 dpi)"), h("option", { value: "300" }, "Print (300 dpi)"));
+  const layout = h(
+    "select.input.small.select",
+    { "aria-label": "Word layout" },
+    h("option", { value: "exact" }, "Exact layout: same pages, positions and tables"),
+    h("option", { value: "flow" }, "Flowing text: easier to rewrite"),
+  );
+  layout.value = remembered("eish-word-layout", "exact");
+  const keepPages = h("input.input.small", { type: "text", placeholder: "e.g. 7", "aria-label": "Pages to keep as pictures", size: 10 });
+  const scanFont = h("select.input.small.select", { "aria-label": "Font for text read from scans" }, ...SCAN_FONTS.map((f) => h("option", { value: f }, f)));
+  scanFont.value = remembered("eish-scan-font", "Arial");
+  const scanLanguage = h("select.input.small.select", { "aria-label": "Language of scanned pages" }, ...LANGUAGES.map((l) => h("option", { value: l.id }, l.label)));
+  scanLanguage.value = remembered("eish-scan-language", "eng");
   const options = h("div.ocr-options");
   const toolbar = h("div.toolbar", { hidden: true }, summary, h("div.actions", {}, clearBtn, zipBtn, runBtn));
   const result = h("div.result-slot");
@@ -95,13 +128,19 @@ export function convertTool(): HTMLElement {
       mode === "to" && h("label.check", {}, combine, h("span", {}, "Combine everything into one PDF")),
       mode === "to" && h("label.option", {}, h("span", {}, "Pictures on"), fitPage),
       mode === "from" && (target === "png" || target === "jpg") && h("label.option", {}, h("span", {}, "Quality"), dpi),
+      mode === "from" && target === "docx" && h("label.option", {}, h("span", {}, "Layout"), layout),
+      mode === "from" && target === "docx" && layout.value === "exact" && h("label.option", { title: "These pages go into Word exactly as they look, as pictures: handy for signed or stamped pages" }, h("span", {}, "Keep pages as pictures"), keepPages),
+      mode === "from" && target === "docx" && layout.value === "exact" && h("label.option", {}, h("span", {}, "Font for scans"), scanFont),
+      mode === "from" && target === "docx" && layout.value === "exact" && h("label.option", {}, h("span", {}, "Scan language"), scanLanguage),
     );
     help.replaceChildren(
       icon("shield"),
       mode === "to"
         ? "Word keeps headings, bold, lists, tables and pictures; Excel becomes neat tables; PowerPoint keeps text and pictures in place. Old .doc/.xls/.ppt files: open and Save As .docx/.xlsx/.pptx first."
         : target === "docx"
-          ? "Makes an editable Word file with the text's fonts, sizes and colours, plus pictures. Complex layouts (columns, forms) come out simplified."
+          ? layout.value === "exact"
+            ? "Exact layout: every PDF page becomes a Word page, with each line where it was, tables rebuilt from their lines (merged cells, shading, row heights) and logos and signatures in place. Scanned pages are read on your device (OCR) in the font you pick. Keep signed or stamped pages as pictures."
+            : "Makes an editable Word file with the text's fonts, sizes and colours, plus pictures. Complex layouts (columns, forms) come out simplified."
           : "Everything is converted on your device.",
     );
   }
@@ -235,12 +274,57 @@ export function convertTool(): HTMLElement {
     return pdf.toPdf(bytes, name);
   }
 
+  /** Word with the exact layout: real-text pages are read by the PDF engine, scanned pages by OCR. */
+  async function exactDocx(item: Item, input: { bytes: Uint8Array; password?: string }, base: string): Promise<Uint8Array> {
+    const { session, pages } = await pdf.open(input);
+    let engine: OcrEngine | undefined;
+    const say = (note: string) => {
+      item.note = note;
+      render(item);
+    };
+    try {
+      const keep = new Set(keepPages.value.trim() ? parsePageRanges(keepPages.value, pages.length).flat() : []);
+      const font = scanFont.value;
+      const { pagePicture, readScanPage } = await import("../scan/exactscan");
+      const out: XPage[] = [];
+      for (let i = 0; i < pages.length; i++) {
+        const size: [number, number] = [pages[i].width, pages[i].height];
+        say(`Page ${i + 1} of ${pages.length}…`);
+        if (keep.has(i)) {
+          out.push(await pagePicture(session, i, size));
+          continue;
+        }
+        const read = await pdf.exactPage(session, i);
+        if (!read.scanLike && read.lines.length > 0) {
+          out.push(read);
+          continue;
+        }
+        if (!read.lines.length && !read.scanLike && read.rules.length === 0 && read.pictures.length === 0) {
+          out.push(read); // a blank page
+          continue;
+        }
+        if (!engine) {
+          say("Loading the scan reader…");
+          engine = await startOcr(scanLanguage.value as OcrLanguage);
+        }
+        out.push(await readScanPage(session, i, size, engine, font, (p) => say(`Reading scanned page ${i + 1} of ${pages.length}… ${Math.round(p * 100)}%`)));
+      }
+      say("Writing Word…");
+      const { buildExactDocx } = await import("../core/exactdocx");
+      return buildExactDocx(out, { title: base, defaultFont: font });
+    } finally {
+      await pdf.close(session).catch(() => undefined);
+      await engine?.stop().catch(() => undefined);
+    }
+  }
+
   /** Converts one PDF to the chosen format. */
   async function fromPdf(item: Item): Promise<Output[]> {
     const input = { bytes: await readBytes(item.file), password: item.password };
     const base = baseName(item.file.name);
     switch (target) {
       case "docx":
+        if (layout.value === "exact") return [{ name: `${base}.docx`, bytes: await exactDocx(item, input, base) }];
         return [{ name: `${base}.docx`, bytes: await pdf.pdfToDocx(input, base) }];
       case "txt":
         return [{ name: `${base}.txt`, bytes: new TextEncoder().encode(await pdf.pdfToText(input)) }];
@@ -341,6 +425,14 @@ export function convertTool(): HTMLElement {
 
   combine.addEventListener("change", refresh);
   dpi.addEventListener("change", resetOutputs);
+  layout.addEventListener("change", () => {
+    remember("eish-word-layout", layout.value);
+    resetOutputs();
+    renderModes();
+  });
+  keepPages.addEventListener("change", resetOutputs);
+  scanFont.addEventListener("change", () => (remember("eish-scan-font", scanFont.value), resetOutputs()));
+  scanLanguage.addEventListener("change", () => (remember("eish-scan-language", scanLanguage.value), resetOutputs()));
   fitPage.addEventListener("change", resetOutputs);
 
   renderModes();

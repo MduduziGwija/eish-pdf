@@ -8,6 +8,7 @@ import { pagePictures, scanImage } from "./scanimage";
 import { slidesToPdf } from "./slides";
 import { documentToPdf, htmlToPdf, imagesToPdf, pdfLines, pdfToDocx, pdfToHtml, pdfToImages, pdfToText } from "./convert";
 import { compareDocs } from "./compare";
+import { readExactPage } from "./exactread";
 import { prepareForSigning } from "./signing";
 import { validateSignatures } from "../sign/validate";
 import { checkPdfa, compress, fillForm, flattenToPictures, listComments, preparePdfa, saveComments, formFields, organize, protect, rebuildPages, readProperties, redact, searchDocument, stamp, writeProperties } from "./pageops";
@@ -62,6 +63,10 @@ function handle(req: Request): { result: unknown; transfer?: Transferable[] } {
     case "scanImage": {
       const found = scanImage(session(req.session), req.page);
       return { result: found, transfer: found ? [found.png.buffer] : [] };
+    }
+    case "exactPage": {
+      const page = readExactPage(session(req.session), req.page);
+      return { result: page, transfer: [...page.pictures.map((p) => p.png.buffer)] };
     }
     case "hasText":
       return { result: pageHasText(session(req.session), req.page) };
