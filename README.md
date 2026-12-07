@@ -102,3 +102,17 @@ Eish PDF is free software under the **GNU Affero General Public License v3.0 or 
 Tesseract.js (Apache-2.0), node-forge (BSD-3-Clause) for certificate signatures, Mammoth (BSD-2-Clause), and the Great Vibes, Dancing Script and Caveat fonts (SIL Open Font License) for typed signatures. Scanned text is redrawn with 39 open fonts from Fontsource: Homemade Apple, Just Another Hand, Roboto Slab, Satisfy and Special Elite (Apache-2.0), and the rest (Tinos, Arimo, Cousine, Carlito, Caladea, Gelasio, DejaVu Sans, EB Garamond, Caveat and others) under the SIL Open Font License, as packaged. The test suite includes the DejaVu Sans font (free licence,
 see `tests/fonts/DejaVu-LICENSE.txt`).
 If you host a modified version, you must share its source code too.
+
+## Versions and releases
+
+Eish PDF uses version numbers `MAJOR.MINOR.PATCH` (see [CHANGELOG.md](CHANGELOG.md) for what each part means and what changed in every version). The live site shows its version at the bottom of the page; it links to that version's release notes.
+
+**While working on something:** add a line about it under `## [Unreleased]` in CHANGELOG.md, written for the people who use the app.
+
+**To release a new version:**
+
+1. In CHANGELOG.md, rename `## [Unreleased]` to the new version and today's date, e.g. `## [0.3.0] - 2026-12-08`, and add a fresh empty `## [Unreleased]` above it.
+2. Set the same version in package.json: `npm version 0.3.0 --no-git-tag-version`.
+3. Merge to `main`. The deploy workflow tests, publishes the site, then tags `v0.3.0` and creates the GitHub release from the CHANGELOG notes.
+
+The tests fail if package.json's version has no CHANGELOG section, so a release can't go out without notes. `npm run release-notes` prints the notes for the current version.
