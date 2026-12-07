@@ -121,6 +121,7 @@ function runXml(r: XRun, font: string, prefix = ""): string {
     (r.italic ? "<w:i/><w:iCs/>" : "") +
     (r.underline ? `<w:u w:val="single"/>` : "") +
     (r.color && r.color !== "000000" ? `<w:color w:val="${r.color}"/>` : "") +
+    (r.spacing ? `<w:spacing w:val="${Math.round(r.spacing * TW)}"/>` : "") +
     `<w:sz w:val="${Math.max(2, Math.round(r.size * 2))}"/><w:szCs w:val="${Math.max(2, Math.round(r.size * 2))}"/>`;
   return `<w:r><w:rPr>${props}</w:rPr>${prefix}<w:t xml:space="preserve">${esc(r.text)}</w:t></w:r>`;
 }
@@ -162,6 +163,21 @@ function paraContent(p: Para, font: string): string {
         .join(""),
     )
     .join("");
+}
+
+/**
+ * A one-line paragraph whose line box would start above `cursor` (the top of its cell,
+ * or the line before) gets a shorter box, just tall enough for its letters, so its
+ * baseline still lands where it was instead of everything below being pushed down.
+ */
+function fitBelow(p: Para, cursor: number): boolean {
+  if (p.rows.length !== 1 || paraTop(p) >= cursor) return false;
+  const size = p.rows[0].size;
+  const room = p.rows[0].baseline + DESCENT * size - cursor;
+  const lh = Math.max(size * 1.0, Math.round(room * 20) / 20);
+  if (lh >= p.lineHeight) return false;
+  p.lineHeight = lh;
+  return true;
 }
 
 /** Where a paragraph's first line must start (points) so its baseline lands where it was. */
@@ -229,6 +245,7 @@ function cellXml(t: Table, c: Cell, row: number, font: string): string {
   if (start && c.lines.length) {
     let cursor = t.ys[c.r0];
     for (const p of paragraphs(rows(c.lines), x0, x1)) {
+      fitBelow(p, cursor);
       const top = paraTop(p);
       const g = paraGeometry(p, x0, x1, 4);
       body += pXml(paraContent(p, font), { before: tw(top - cursor), line: tw(p.lineHeight), left: g.left, right: g.right, tabs: g.tabs, align: p.align, size: p.rows[0].size });
@@ -292,6 +309,7 @@ function pageXml(plan: PagePlan, m: Margins, media: Media, first: boolean, font:
       continue;
     }
     const p = b.p;
+    if (fitBelow(p, cursor)) b.top = paraTop(p);
     const height = p.lineHeight * p.rows.length;
     // Footers and anything below the last table are pinned to the page, so nothing above can push them onto a new page.
     // So is anything that would otherwise run off the bottom of the page.

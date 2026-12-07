@@ -286,3 +286,41 @@ export function tightBox(img: Rgba, ink: Float32Array, box: Box, scale: number):
   while (bottom > top && !rowHas(bottom)) bottom--;
   return [box[0], top / scale, box[2], (bottom + 1) / scale];
 }
+
+/**
+ * Bullet dots: small, round, solid blobs of ink that aren't part of a word or a ruled
+ * line (the reader often skips them). Boxes in points.
+ */
+export function dotAreas(img: Rgba, ink: Float32Array, rules: Uint8Array, scale: number, wordBoxes: Box[]): Box[] {
+  const { w } = img;
+  const { step, gw, gh } = grid(img, scale);
+  const solid = new Uint8Array(gw * gh);
+  for (let gy = 0; gy < gh; gy++) {
+    for (let gx = 0; gx < gw; gx++) {
+      let n = 0;
+      let k = 0;
+      for (let y = gy * step; y < Math.min(img.h, (gy + 1) * step); y++) {
+        for (let x = gx * step; x < Math.min(w, (gx + 1) * step); x++) {
+          n++;
+          if (ink[y * w + x] > 0.5 && !rules[y * w + x]) k++;
+        }
+      }
+      solid[gy * gw + gx] = k >= n * 0.5 ? 1 : 0;
+    }
+  }
+  const out: Box[] = [];
+  for (const comp of components(solid, gw, gh)) {
+    const [x0, x1, y0, y1] = extent(comp, gw);
+    const bw = ((x1 - x0) * step) / scale;
+    const bh = ((y1 - y0) * step) / scale;
+    // About 2–6pt across, as wide as tall, and mostly filled in.
+    if (bw < 1.5 || bh < 1.5 || bw > 6 || bh > 6 || Math.abs(bw - bh) > 1.6) continue;
+    if (comp.length < (x1 - x0) * (y1 - y0) * 0.55) continue;
+    const box: Box = [(x0 * step) / scale, (y0 * step) / scale, (x1 * step) / scale, (y1 * step) / scale];
+    const cx = (box[0] + box[2]) / 2;
+    const cy = (box[1] + box[3]) / 2;
+    if (wordBoxes.some((b) => cx >= b[0] && cx <= b[2] && cy >= b[1] && cy <= b[3])) continue;
+    out.push(box);
+  }
+  return out;
+}

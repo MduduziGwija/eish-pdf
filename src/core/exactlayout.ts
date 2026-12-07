@@ -15,6 +15,8 @@ export interface XRun {
   /** "rrggbb" */
   color?: string;
   font?: string;
+  /** Extra space between letters, points (negative squeezes), so a line is as wide as it was. */
+  spacing?: number;
 }
 
 /** A line of text (or one piece of a line, when it has big gaps like table columns). */
@@ -429,6 +431,14 @@ export function paragraphs(rowList: Row[], left: number, right: number): Para[] 
     const rights = p.rows.slice(0, -1).map((r) => r.x1);
     const max = Math.max(...rights);
     p.align = p.rows.length >= 2 && rights.every((x) => max - x <= Math.max(2, p.rows[0].size * 0.3)) && max >= right - p.rows[0].size * 3 ? "both" : "left";
+  }
+  // A line can't be taller than the room to the next one, or it pushes everything below it down.
+  for (let i = 0; i + 1 < out.length; i++) {
+    const p = out[i];
+    const last = p.rows[p.rows.length - 1];
+    const gap = out[i + 1].rows[0].baseline - last.baseline;
+    const size = p.rows[0].size;
+    if (p.rows.length === 1 && gap > 0 && p.lineHeight > gap && gap >= size * 0.95) p.lineHeight = Math.round(gap * 20) / 20;
   }
   return out;
 }
