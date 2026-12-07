@@ -211,7 +211,7 @@ describe("flowing Word: layered scans", () => {
     for (let i = 0; i < 400; i++) if (i % 20 < 10) mp[i] = 0;
     const res = doc.addObject({ XObject: { Bg: doc.addImage(new mupdf.Image(bg)), M: doc.addImage(new mupdf.Image(mask.asPNG())) } });
     doc.insertPage(-1, doc.addPage([0, 0, 200, 200], 0, res, "q 200 0 0 200 0 0 cm /Bg Do Q q 0 g 200 0 0 200 0 0 cm /M Do Q"));
-    const out = unzipSync(pdfToDocx({ bytes: doc.saveToBuffer().asUint8Array() }, "t"));
+    const out = unzipSync(pdfToDocx({ bytes: doc.saveToBuffer("").asUint8Array() }, "t"));
     const media = Object.keys(out).filter((f) => f.startsWith("word/media/"));
     expect(media).toHaveLength(1);
     const pix = new mupdf.Image(out[media[0]]).toPixmap();
