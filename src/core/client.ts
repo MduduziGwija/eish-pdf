@@ -9,6 +9,7 @@ import type { Slide } from "./slides";
 import type { Comparison, CompareOptions, DocText } from "./compare";
 import type { PreparedPdf, SignatureInfo } from "./signing";
 import type { ScanImage } from "./scanimage";
+import type { XPage } from "./exactlayout";
 import type { SignatureReport } from "../sign/validate";
 import type { CompressResult, Comment, FormField, PageImage, PdfaReport, PagePlan, Properties, Protection, RedactOptions, RedactResult, SearchHit, Squeeze, StampOptions } from "./pageops";
 
@@ -119,6 +120,8 @@ export const pdf = {
   /** The page's scan picture and where its pixels sit, or null if it isn't a simple scan. */
   scanImage: (session: number, page: number) => call<ScanImage | null>({ op: "scanImage", session, page }),
   hasText: (session: number, page: number) => call<boolean>({ op: "hasText", session, page }),
+  /** A page read for the exact-layout Word conversion (text, ruled lines, shading, pictures). */
+  exactPage: (session: number, page: number) => call<XPage & { scanLike: boolean }>({ op: "exactPage", session, page }),
   ocrLayer: (session: number, page: number, words: OcrWord[]) => call<null>({ op: "ocrLayer", session, page, words }),
   save: (session: number) => call<Uint8Array>({ op: "save", session }),
   toPdf: (bytes: Uint8Array, name: string) => call<Uint8Array>({ op: "toPdf", bytes, name }),
