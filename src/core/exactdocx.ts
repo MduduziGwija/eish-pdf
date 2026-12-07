@@ -121,6 +121,7 @@ function runXml(r: XRun, font: string, prefix = ""): string {
     (r.italic ? "<w:i/><w:iCs/>" : "") +
     (r.underline ? `<w:u w:val="single"/>` : "") +
     (r.color && r.color !== "000000" ? `<w:color w:val="${r.color}"/>` : "") +
+    (r.spacing ? `<w:spacing w:val="${Math.round(r.spacing * TW)}"/>` : "") +
     `<w:sz w:val="${Math.max(2, Math.round(r.size * 2))}"/><w:szCs w:val="${Math.max(2, Math.round(r.size * 2))}"/>`;
   return `<w:r><w:rPr>${props}</w:rPr>${prefix}<w:t xml:space="preserve">${esc(r.text)}</w:t></w:r>`;
 }

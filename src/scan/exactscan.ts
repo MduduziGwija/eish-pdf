@@ -2,11 +2,16 @@
 // then the page's ruled lines, shading, pictures and the weight and colour of each line.
 import { pdf } from "../core/client";
 import type { Box, XLine, XPage, XPicture } from "../core/exactlayout";
-import { lineSize, snapValues, tidyOcrLines } from "./ocrtidy";
+import { fixBullets, lineSize, pickFont, smoothSizes, snapValues, tidyOcrLines } from "./ocrtidy";
 import { linesFromBlocks, splitLinesAtRules, type TesseractBlock } from "../core/ocrwords";
 import type { OcrEngine } from "../ocr/engine";
 import { inkPlane, inkStyle, pictureAreas, tightBox, ruleSegments, tintedAreas, type Rgba } from "./layoutpixels";
 import { withoutRules } from "./page";
+
+/** Font choice meaning "work it out from the scan". */
+export const AUTO_FONT = "auto";
+/** Fonts tried when matching a scan: common document fonts on Windows, Mac and Office. */
+export const MATCH_FONTS = ["Arial", "Calibri", "Century Gothic", "Times New Roman", "Verdana", "Tahoma", "Segoe UI", "Garamond", "Cambria", "Georgia", "Trebuchet MS", "Book Antiqua", "Courier New"];
 
 /** Pixels per point to read scans at: about 200 dpi, less for very large pages. */
 export const scanScale = (w: number, h: number) => Math.min(200 / 72, 3200 / Math.max(w, h));
@@ -62,7 +67,7 @@ export async function readScanPage(session: number, index: number, size: [number
   const { clean, rules } = await withoutRules(png, scale);
   const blocks = await engine.read(clean, onProgress);
   const { img, canvas } = await decode(png);
-  const ocr = tidyOcrLines(splitLinesAtRules(linesFromBlocks(blocks as TesseractBlock[], scale), rules, img.w, img.h, scale));
+  const ocr = fixBullets(tidyOcrLines(splitLinesAtRules(linesFromBlocks(blocks as TesseractBlock[], scale), rules, img.w, img.h, scale)));
   const { ink, paper } = inkPlane(img);
 
   // Pictures: ink that isn't a sure word or a ruled line. Words of a logo sitting right beside it join it.
@@ -87,6 +92,15 @@ export async function readScanPage(session: number, index: number, size: [number
   const usual = weights[Math.floor(weights.length / 2)] ?? 0;
   // Sizes from each word's real letter height (OCR boxes carry a little padding), snapped to the page's common sizes.
   const measured = ocr.map((l) => lineSize(l.words.map((w) => ({ text: w.text, rise: w.baseline - tightBox(img, ink, w.bbox as Box, scale)[1] }))) || l.size);
+  // "auto": use the installed font whose letter widths match the scan.
+  if (font === AUTO_FONT) {
+    const measurers: Record<string, (t: string) => number> = {};
+    for (const f of MATCH_FONTS) {
+      const m = fontWidths(f);
+      if (m) measurers[f] = m;
+    }
+    font = pickFont(ocr.map((l, i) => ({ text: l.text, width: l.bbox[2] - l.bbox[0], size: measured[i] })), measurers) ?? "Arial";
+  }
   // When the chosen font is on this computer, a line's width pins its size down better than letter heights.
   const fit = fontWidths(font);
   const sized = fit
@@ -96,10 +110,18 @@ export async function readScanPage(session: number, index: number, size: [number
         return l.text.length >= 6 && Math.abs(byWidth - m) <= m * 0.25 ? Math.round(byWidth * 2) / 2 : m;
       })
     : measured;
-  const sizes = snapValues(sized, ocr.map((l) => l.words.length));
+  const snapped = snapValues(sized, ocr.map((l) => l.words.length));
+  const sizes = smoothSizes(ocr.map((l, i) => ({ bbox: l.bbox, baseline: l.origin[1], size: snapped[i] })));
+  // Letter spacing that makes each line exactly as wide as on the page, so it lands and wraps the same.
+  const spacingOf = (l: (typeof ocr)[number], size: number) => {
+    if (!fit || l.text.length < 4) return undefined;
+    const extra = (l.bbox[2] - l.bbox[0] - fit(l.text) * size) / (l.text.length - 1);
+    // Big differences mean the box isn't just this text (a mark beside it): leave those alone.
+    return Math.abs(extra) < 0.05 || Math.abs(extra) > 0.4 ? undefined : Math.round(extra * 20) / 20;
+  };
   const sizeOf = (l: (typeof ocr)[number]) => sizes[ocr.indexOf(l)];
   const lines: XLine[] = ocr.map((l, i) => ({
-    runs: [{ text: l.text, size: sizeOf(l), bold: usual > 0 && styles[i].weight > usual * 1.3, color: styles[i].color, font }],
+    runs: [{ text: l.text, size: sizeOf(l), spacing: spacingOf(l, sizeOf(l)), bold: usual > 0 && styles[i].weight > usual * 1.3, color: styles[i].color, font }],
     bbox: l.bbox,
     baseline: l.origin[1],
     size: sizeOf(l),

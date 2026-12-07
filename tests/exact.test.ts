@@ -223,3 +223,42 @@ describe("flowing Word: layered scans", () => {
     doc.destroy();
   });
 });
+
+describe("scans: bullets and fonts", () => {
+  const w = (text: string, x0: number, x1: number) => ({ text, bbox: [x0, 90, x1, 102] as [number, number, number, number], baseline: 100, confidence: 80 });
+  it("turns a smudged bullet read as a letter back into a bullet", async () => {
+    const { fixBullets } = await import("../src/scan/ocrtidy");
+    const line = (first: string, x1: number) => ({ text: "", bbox: [10, 90, 200, 102] as [number, number, number, number], origin: [10, 100] as [number, number], size: 10, words: [w(first, 10, x1), w("Liaise", 25, 60), w("with", 63, 80)], letters: [], angle: 0 });
+    expect(fixBullets([line("e", 14)])[0].text).toBe("• Liaise with");
+    expect(fixBullets([line("e", 14)])[0].words[0].text).toBe("•");
+    // A real word, or a letter right up against the next word, stays.
+    expect(fixBullets([line("A", 14)])[0].words[0].text).toBe("A");
+    expect(fixBullets([{ ...line("e", 14), words: [w("e", 10, 14), w("mail", 15, 40)] }])[0].words[0].text).toBe("e");
+  });
+
+  it("picks the font whose widths fit the scanned lines", async () => {
+    const { pickFont } = await import("../src/scan/ocrtidy");
+    const wide = (t: string) => t.length * 0.6;
+    const narrow = (t: string) => t.length * 0.5;
+    const samples = ["Administrative Clerk", "Strategy, Planning and Coordination", "Compliance Monitoring", "Western Cape"].map((text) => ({ text, size: 10, width: wide(text) * 10 * 1.02 }));
+    expect(pickFont(samples, { Arial: narrow, "Century Gothic": wide })).toBe("Century Gothic");
+    expect(pickFont(samples.slice(0, 2), { Arial: narrow })).toBeNull();
+  });
+});
+
+describe("scans: size and width fixes", () => {
+  it("gives a misjudged line the size of the lines around it", async () => {
+    const { smoothSizes } = await import("../src/scan/ocrtidy");
+    const l = (baseline: number, size: number) => ({ bbox: [50, baseline - 8, 300, baseline + 2] as [number, number, number, number], baseline, size });
+    expect(smoothSizes([l(100, 10), l(112.3, 14), l(124.6, 10), l(136.9, 10)])).toEqual([10, 10, 10, 10]);
+    // One odd neighbour isn't enough to change a line.
+    expect(smoothSizes([l(100, 10), l(112.3, 16)])).toEqual([10, 16]);
+    // A heading on its own stays big.
+    expect(smoothSizes([l(100, 16), l(160, 10)])).toEqual([16, 10]);
+  });
+
+  it("writes letter spacing for scanned lines", () => {
+    const xml = docXml(buildExactDocx([{ width: 595, height: 842, lines: [{ runs: [{ text: "Squeezed", size: 10, spacing: -0.3 }], bbox: [72, 92, 150, 102], baseline: 100, size: 10 }], rules: [], fills: [], pictures: [] }]));
+    expect(xml).toContain('<w:spacing w:val="-6"/>');
+  });
+});

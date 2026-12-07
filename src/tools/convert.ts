@@ -83,8 +83,8 @@ export function convertTool(): HTMLElement {
   );
   layout.value = remembered("eish-word-layout", "exact");
   const keepPages = h("input.input.small", { type: "text", placeholder: "e.g. 7", "aria-label": "Pages to keep as pictures", size: 10 });
-  const scanFont = h("select.input.small.select", { "aria-label": "Font for text read from scans" }, ...SCAN_FONTS.map((f) => h("option", { value: f }, f)));
-  scanFont.value = remembered("eish-scan-font", "Arial");
+  const scanFont = h("select.input.small.select", { "aria-label": "Font for text read from scans" }, h("option", { value: "auto" }, "Match the scan"), ...SCAN_FONTS.map((f) => h("option", { value: f }, f)));
+  scanFont.value = remembered("eish-scan-font-2", "auto");
   const scanLanguage = h("select.input.small.select", { "aria-label": "Language of scanned pages" }, ...LANGUAGES.map((l) => h("option", { value: l.id }, l.label)));
   scanLanguage.value = remembered("eish-scan-language", "eng");
   const options = h("div.ocr-options");
@@ -139,7 +139,7 @@ export function convertTool(): HTMLElement {
         ? "Word keeps headings, bold, lists, tables and pictures; Excel becomes neat tables; PowerPoint keeps text and pictures in place. Old .doc/.xls/.ppt files: open and Save As .docx/.xlsx/.pptx first."
         : target === "docx"
           ? layout.value === "exact"
-            ? "Exact layout: every PDF page becomes a Word page, with each line where it was, tables rebuilt from their lines (merged cells, shading, row heights) and logos and signatures in place. Scanned pages are read on your device (OCR) in the font you pick. Keep signed or stamped pages as pictures."
+            ? "Exact layout: every PDF page becomes a Word page, with each line where it was, tables rebuilt from their lines (merged cells, shading, row heights) and logos and signatures in place. Scanned pages are read on your device (OCR) and written in the font that matches the scan (or one you pick). Keep signed or stamped pages as pictures."
             : "Makes an editable Word file with the text's fonts, sizes and colours, plus pictures. Complex layouts (columns, forms) come out simplified."
           : "Everything is converted on your device.",
     );
@@ -284,7 +284,8 @@ export function convertTool(): HTMLElement {
     };
     try {
       const keep = new Set(keepPages.value.trim() ? parsePageRanges(keepPages.value, pages.length).flat() : []);
-      const font = scanFont.value;
+      // "Match the scan" settles on a font from the first page with enough text, then keeps it for the rest.
+      let font = scanFont.value;
       const { pagePicture, readScanPage } = await import("../scan/exactscan");
       const out: XPage[] = [];
       for (let i = 0; i < pages.length; i++) {
@@ -307,11 +308,13 @@ export function convertTool(): HTMLElement {
           say("Loading the scan reader…");
           engine = await startOcr(scanLanguage.value as OcrLanguage);
         }
-        out.push(await readScanPage(session, i, size, engine, font, (p) => say(`Reading scanned page ${i + 1} of ${pages.length}… ${Math.round(p * 100)}%`)));
+        const scanned = await readScanPage(session, i, size, engine, font, (p) => say(`Reading scanned page ${i + 1} of ${pages.length}… ${Math.round(p * 100)}%`));
+        if (font === "auto" && scanned.lines.length >= 10) font = scanned.lines[0].runs[0].font ?? font;
+        out.push(scanned);
       }
       say("Writing Word…");
       const { buildExactDocx } = await import("../core/exactdocx");
-      return buildExactDocx(out, { title: base, defaultFont: font });
+      return buildExactDocx(out, { title: base, defaultFont: font === "auto" ? "Arial" : font });
     } finally {
       await pdf.close(session).catch(() => undefined);
       await engine?.stop().catch(() => undefined);
@@ -431,7 +434,7 @@ export function convertTool(): HTMLElement {
     renderModes();
   });
   keepPages.addEventListener("change", resetOutputs);
-  scanFont.addEventListener("change", () => (remember("eish-scan-font", scanFont.value), resetOutputs()));
+  scanFont.addEventListener("change", () => (remember("eish-scan-font-2", scanFont.value), resetOutputs()));
   scanLanguage.addEventListener("change", () => (remember("eish-scan-language", scanLanguage.value), resetOutputs()));
   fitPage.addEventListener("change", resetOutputs);
 

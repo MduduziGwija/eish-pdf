@@ -102,3 +102,59 @@ export function snapValues(sizes: number[], weights: number[]): number[] {
     return Math.abs(best - s) <= best * 0.15 ? best : s;
   });
 }
+
+/**
+ * A bullet point the reader mistook for a letter ("e", "«", "o", "*"…): a lone
+ * small mark at the start of a line, set apart from the text after it.
+ */
+export function fixBullets(lines: OcrLine[]): OcrLine[] {
+  return lines.map((l) => {
+    const [first, second] = l.words;
+    if (!first || !second) return l;
+    const size = l.size || 10;
+    const w = first.bbox[2] - first.bbox[0];
+    const gap = second.bbox[0] - first.bbox[2];
+    if (!/^[eo«»*°©¢•·.\-–oO0]$/.test(first.text) || w > size * 0.6 || gap < size * 0.35) return l;
+    const words = [{ ...first, text: "•" }, ...l.words.slice(1)];
+    return { ...l, words, text: words.map((x) => x.text).join(" ") };
+  });
+}
+
+/**
+ * Picks the installed font whose letter widths match the scan best. For each font,
+ * compares how wide each line is on the page with how wide that text is in the font
+ * at the size its letter heights suggest; the font that needs the least stretching wins.
+ * `widthAt1pt` maps font names to a measurer (text width at 1pt, in points).
+ */
+export function pickFont(samples: { text: string; width: number; size: number }[], widthAt1pt: Record<string, (text: string) => number>): string | null {
+  const use = samples.filter((s) => s.text.length >= 8 && s.size > 0 && s.width > 0);
+  if (use.length < 3) return null;
+  let best: string | null = null;
+  let bestScore = Infinity;
+  for (const [font, measure] of Object.entries(widthAt1pt)) {
+    const ratios = use.map((s) => Math.abs(Math.log(s.width / (measure(s.text) * s.size)))).sort((a, b) => a - b);
+    const score = ratios[ratios.length >> 1];
+    if (score < bestScore) {
+      bestScore = score;
+      best = font;
+    }
+  }
+  return best;
+}
+
+/**
+ * A line whose size is far off from the lines just above and below it in the same
+ * column (which agree with each other) was misjudged: it takes their size.
+ */
+export function smoothSizes(lines: { bbox: [number, number, number, number]; baseline: number; size: number }[]): number[] {
+  return lines.map((l, i) => {
+    const overlap = (o: (typeof lines)[number]) => Math.min(o.bbox[2], l.bbox[2]) - Math.max(o.bbox[0], l.bbox[0]) >= 0.5 * Math.min(o.bbox[2] - o.bbox[0], l.bbox[2] - l.bbox[0]);
+    const near = lines.filter((o, j) => j !== i && Math.abs(o.baseline - l.baseline) <= Math.min(o.size, l.size) * 2.6 && Math.abs(o.baseline - l.baseline) > 1 && overlap(o));
+    // Only trust neighbours when there are at least two of them, all agreeing.
+    if (near.length < 2) return l.size;
+    const sizes = near.map((o) => o.size).sort((a, b) => a - b);
+    const mid = sizes[sizes.length >> 1];
+    const agree = sizes.every((s) => Math.abs(s - mid) <= mid * 0.1);
+    return agree && Math.abs(l.size - mid) > mid * 0.2 ? mid : l.size;
+  });
+}

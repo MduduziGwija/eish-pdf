@@ -15,6 +15,8 @@ export interface XRun {
   /** "rrggbb" */
   color?: string;
   font?: string;
+  /** Extra space between letters, points (negative squeezes), so a line is as wide as it was. */
+  spacing?: number;
 }
 
 /** A line of text (or one piece of a line, when it has big gaps like table columns). */
