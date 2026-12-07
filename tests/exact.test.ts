@@ -156,7 +156,7 @@ describe("exact layout: reading a real PDF", () => {
 });
 
 describe("exact layout: scans", () => {
-  const word = (text: string, x: number, baseline: number, top: number) => ({ text, bbox: [x, top, x + 30, baseline + 2] as [number, number, number, number], baseline, confidence: 90 });
+  const word = (text: string, x: number, baseline: number, top: number) => ({ text, bbox: [x, top, x + 30, baseline] as [number, number, number, number], baseline, confidence: 90 });
 
   it("splits an OCR line that holds two rows of a table", () => {
     const l: OcrLine = { text: "a b", bbox: [0, 0, 100, 40], origin: [0, 10], size: 30, words: [word("Label", 0, 10, 2.8), word("Next", 0, 30, 22.8)], letters: [], angle: 0 };
@@ -260,5 +260,49 @@ describe("scans: size and width fixes", () => {
   it("writes letter spacing for scanned lines", () => {
     const xml = docXml(buildExactDocx([{ width: 595, height: 842, lines: [{ runs: [{ text: "Squeezed", size: 10, spacing: -0.3 }], bbox: [72, 92, 150, 102], baseline: 100, size: 10 }], rules: [], fills: [], pictures: [] }]));
     expect(xml).toContain('<w:spacing w:val="-6"/>');
+  });
+});
+
+describe("scans: rows the reader ran together, and words on pictures", () => {
+  const word = (text: string, x: number, top: number, bottom: number, baseline = 112) => ({ text, bbox: [x, top, x + 40, bottom] as [number, number, number, number], baseline, confidence: 90 });
+  it("splits a line by where its words really are, even when they share one baseline", async () => {
+    const { splitByBaseline } = await import("../src/scan/ocrtidy");
+    const l = { text: "", bbox: [0, 90, 300, 112] as [number, number, number, number], origin: [0, 112] as [number, number], size: 10, words: [word("Draft", 0, 90.8, 98), word("Liaise", 20, 103, 112), word("with", 70, 104.8, 112)], letters: [], angle: 0 };
+    const out = splitByBaseline([l]);
+    expect(out.map((x) => x.text)).toEqual(["Draft", "Liaise with"]);
+    expect(out[0].origin[1]).toBeCloseTo(98, 0);
+  });
+  it("takes out words that sit on a picture", async () => {
+    const { withoutWordsIn } = await import("../src/scan/ocrtidy");
+    const l = { text: "2 www.example.co.za", bbox: [20, 820, 300, 830] as [number, number, number, number], origin: [20, 830] as [number, number], size: 8, words: [word("2", 20, 820, 830, 830), word("www.example.co.za", 200, 820, 830, 830)], letters: [], angle: 0 };
+    expect(withoutWordsIn([l], [[15, 815, 45, 835]])[0].text).toBe("www.example.co.za");
+    expect(withoutWordsIn([l], [[0, 800, 600, 840]])).toHaveLength(0);
+  });
+});
+
+describe("scans: gaps and tight lines", () => {
+  const word = (text: string, x0: number, x1: number) => ({ text, bbox: [x0, 820, x1, 830] as [number, number, number, number], baseline: 830, confidence: 90 });
+  it("splits a line at a wide gap and drops a stray symbol", async () => {
+    const { splitAtGaps } = await import("../src/scan/ocrtidy");
+    const l = { text: "@ www.example.co.za", bbox: [12, 820, 330, 830] as [number, number, number, number], origin: [12, 830] as [number, number], size: 8, words: [word("@", 12, 24), word("www.example.co.za", 240, 330)], letters: [], angle: 0 };
+    const out = splitAtGaps([l]);
+    expect(out.map((x) => x.text)).toEqual(["www.example.co.za"]);
+    expect(out[0].bbox[0]).toBe(240);
+  });
+  it("keeps a line from being taller than the room to the next", () => {
+    const ps = paragraphs(rows([line("one", 50, 100, 11, 100), line("two", 50, 112.3, 10, 100)]), 50, 450);
+    expect(ps[0].lineHeight).toBeCloseTo(12.3, 1);
+  });
+});
+
+describe("exact layout: first line in a tight cell", () => {
+  it("shortens the line box instead of pushing the text down", () => {
+    // Cell top at y 100, baseline only 8pt below it: a full 12.2pt line box would start above the cell.
+    const page: XPage = { width: 595, height: 842, lines: [line("Tight", 105, 108)], rules: [rule(100, 100, 300, 100), rule(100, 130, 300, 130), rule(100, 100, 100, 130), rule(300, 100, 300, 130)], fills: [], pictures: [] };
+    const xml = docXml(buildExactDocx([page]));
+    const m = xml.match(/<w:spacing w:before="(\d+)" w:after="0" w:line="(\d+)" w:lineRule="exact"\/>(?:(?!<w:spacing).)*Tight/);
+    expect(m).toBeTruthy();
+    // Baseline 108 + 0.22×10 descent − cell top 100 = 10.2pt.
+    expect(Number(m![2])).toBe(204);
   });
 });
