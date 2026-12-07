@@ -168,7 +168,9 @@ const hero = h(
 const footer = h(
   "footer.footer",
   {},
-  h("p", {}, "Made in Mzansi 🇿🇦 by ", h("strong", {}, "Mduduzi Gwija"), " · Free & open source (AGPL-3.0) · ", h("a", { href: SOURCE_URL, target: "_blank", rel: "noopener" }, "Source code"), " · PDF engine: MuPDF by Artifex"),
+  h("p", {}, "Made in Mzansi 🇿🇦 by ", h("strong", {}, "Mduduzi Gwija"), " · Free & open source (AGPL-3.0) · ", h("a", { href: SOURCE_URL, target: "_blank", rel: "noopener" }, "Source code"), " · PDF engine: MuPDF by Artifex · ",
+    h("a.version", { href: `${SOURCE_URL}/releases/tag/v${__APP_VERSION__}`, target: "_blank", rel: "noopener", title: `What's new in this version (build ${__APP_COMMIT__})` }, `v${__APP_VERSION__}`),
+  ),
 );
 
 const side = h(

@@ -1,8 +1,9 @@
 {
   "name": "eish-pdf",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Eish PDF – free PDF tools that run entirely in your browser.",
   "scripts": {
+    "release-notes": "node scripts/release-notes.mjs",
     "predev": "node scripts/copy-ocr-assets.mjs",
     "dev": "vite",
     "prebuild": "node scripts/copy-ocr-assets.mjs",
