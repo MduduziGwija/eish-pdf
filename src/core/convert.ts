@@ -212,7 +212,9 @@ export function pdfToDocx(input: PdfInput, title: string): Uint8Array {
     for (let i = 0; i < doc.countPages(); i++) {
       if (i > 0) blocks.push({ type: "pagebreak" });
       const page = doc.loadPage(i);
-      const [px0, , px1] = page.getBounds();
+      const [px0, py0, px1, py1] = page.getBounds();
+      const pageArea = (px1 - px0) * (py1 - py0);
+      let wholePage = false;
       const st = page.toStructuredText("preserve-images");
       let runs: DocRun[] = [];
       let blockBox: mupdf.Rect = [0, 0, 0, 0];
@@ -244,6 +246,17 @@ export function pdfToDocx(input: PdfInput, title: string): Uint8Array {
           blocks.push({ type: "p", runs, align: centred ? "center" : rightAligned ? "right" : "left", indent: centred || rightAligned ? 0 : Math.max(0, left - 72) });
         },
         onImageBlock(bbox, _transform, image) {
+          // A scanned page is often a background picture with the text stored separately as see-through masks.
+          // Copying the picture alone loses that text, so use the page as it's drawn, once.
+          if ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1]) >= pageArea * 0.6) {
+            if (wholePage) return;
+            wholePage = true;
+            const scale = Math.min(150 / 72, 2400 / Math.max(px1 - px0, py1 - py0));
+            const pix = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false, true);
+            blocks.push({ type: "img", png: pix.asPNG().slice(), width: Math.max(8, bbox[2] - bbox[0]), height: Math.max(8, bbox[3] - bbox[1]) });
+            pix.destroy();
+            return;
+          }
           try {
             let pix = image.toPixmap();
             const cs = pix.getColorSpace();

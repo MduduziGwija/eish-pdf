@@ -197,3 +197,29 @@ describe("exact layout: scans", () => {
     expect(tightBox(img, ink, [30, 140, 100, 170], 1)).toEqual([30, 150, 100, 158]);
   });
 });
+
+describe("flowing Word: layered scans", () => {
+  it("keeps text that a scan stores as a separate mask over its background picture", async () => {
+    const { pdfToDocx } = await import("../src/core/convert");
+    const doc = new mupdf.PDFDocument();
+    // A pale full-page background picture, and black "text" drawn as an image mask (how many scanners save pages).
+    const bg = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 20, 20], false);
+    bg.clear(235);
+    const mask = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, 20, 20], false);
+    mask.clear(255);
+    const mp = mask.getPixels();
+    for (let i = 0; i < 400; i++) if (i % 20 < 10) mp[i] = 0;
+    const res = doc.addObject({ XObject: { Bg: doc.addImage(new mupdf.Image(bg)), M: doc.addImage(new mupdf.Image(mask.asPNG())) } });
+    doc.insertPage(-1, doc.addPage([0, 0, 200, 200], 0, res, "q 200 0 0 200 0 0 cm /Bg Do Q q 0 g 200 0 0 200 0 0 cm /M Do Q"));
+    const out = unzipSync(pdfToDocx({ bytes: doc.saveToBuffer().asUint8Array() }, "t"));
+    const media = Object.keys(out).filter((f) => f.startsWith("word/media/"));
+    expect(media).toHaveLength(1);
+    const pix = new mupdf.Image(out[media[0]]).toPixmap();
+    // The picture in Word has dark pixels (the masked "text"), not just the pale background.
+    const px = pix.getPixels();
+    let dark = 0;
+    for (let i = 0; i < px.length; i += pix.getNumberOfComponents()) if (px[i] < 100) dark++;
+    expect(dark).toBeGreaterThan(0);
+    doc.destroy();
+  });
+});
